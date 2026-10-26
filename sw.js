@@ -1,4 +1,4 @@
-const CACHE_NAME = "pyp-app-v7";
+const CACHE_NAME = "pyp-app-v9";
 const APP_FILES = [
   "./",
   "./index.html",

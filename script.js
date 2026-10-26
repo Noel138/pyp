@@ -1105,10 +1105,28 @@ function startLiveWorkout(plan) {
     restSeconds: Math.max(1, Math.min(3600, Number(plan.restSeconds) || (isMobility ? 30 : 90))),
     startedAt: Date.now(),
     restEndsAt: null,
+    emomActive: false,
+    emomScope: plan.emomScope === "exercise" ? "exercise" : "workout",
+    emomExerciseIndexes: [],
+    emomSetCompleted: false,
+    emomIntervalSeconds: Math.max(15, Math.min(600, Number(plan.emomIntervalSeconds) || 60)),
     phase: "ready",
     complete: false
   };
 
+  $("live-mode").value = "standard";
+  $("emom-scope").value = liveWorkout.emomScope;
+  $("emom-interval").value = liveWorkout.emomIntervalSeconds;
+  $("emom-exercise").replaceChildren(...workoutExercises.map((exercise, index) => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = exercise;
+    return option;
+  }));
+  $("emom-exercise").value = "0";
+  $("emom-exercise-field").hidden = liveWorkout.emomScope !== "exercise";
+  $("emom-settings").hidden = false;
+  $("emom-start").hidden = false;
   $("live-plan-name").textContent = plan.name;
   $("live-workout").classList.toggle("mobility-workout", isMobility);
   $("live-weight").value = liveWorkout.exerciseWeights[0] || "";
@@ -1132,7 +1150,19 @@ function renderLiveWorkout() {
   const workout = liveWorkout;
   const isResting = workout.phase === "rest";
   const isHolding = workout.phase === "hold";
+  const isEmomWork = workout.phase === "emom-work";
+  const isEmomRest = workout.phase === "emom-rest";
+  const isEmom = workout.emomActive;
   const isMobility = workout.type === "mobility";
+  $("live-workout").classList.toggle("emom-workout", isEmom);
+  $("live-mode").disabled = isEmom;
+  $("emom-scope").disabled = isEmom;
+  $("emom-exercise").disabled = isEmom;
+  $("emom-interval").disabled = isEmom;
+  $("emom-start").hidden = isEmom || $("live-mode").value !== "emom";
+  $("emom-settings").hidden = $("live-mode").value !== "emom" && !isEmom;
+  $("emom-exercise-field").hidden = $("emom-scope").value !== "exercise";
+  $("live-rest").closest(".field").hidden = isEmom;
   $("live-exercise-count").textContent = workout.complete
     ? "Alle Übungen abgeschlossen"
     : `Übung ${workout.exerciseIndex + 1} von ${workout.exercises.length}`;
@@ -1141,33 +1171,44 @@ function renderLiveWorkout() {
     : workout.exercises[workout.exerciseIndex];
   $("live-set-progress").textContent = workout.complete
     ? `${workout.completedSetsByExercise.reduce((sum, sets) => sum + sets, 0)} Sätze abgeschlossen`
-    : isMobility
+    : isEmom
+      ? `EMOM · Satz ${Math.min((workout.completedSetsByExercise[workout.exerciseIndex] || 0) + 1, workout.sets)} von ${workout.sets} · ${workout.emomScope === "workout" ? `Übung ${workout.exerciseIndex + 1} von ${workout.exercises.length}` : "Eine Übung"}`
+      : isMobility
       ? `Satz ${Math.min(workout.completedSets + 1, workout.sets)} von ${workout.sets}${workout.exerciseHoldSeconds[workout.exerciseIndex] > 0 ? ` · Halten ${Math.min(workout.completedReps, workout.reps)} von ${workout.reps}` : ` · ${workout.reps} Wiederholungen`}`
       : `Satz ${Math.min(workout.completedSets + 1, workout.sets)} von ${workout.sets} · ${workout.reps} Wiederholungen`;
   $("live-timer-display").textContent = workout.complete
     ? "Fertig"
-    : isResting || isHolding
+    : isResting || isHolding || isEmomWork || isEmomRest
       ? formatTimer(Math.max(0, Math.ceil((workout.restEndsAt - Date.now()) / 1000)))
       : "Bereit";
   $("live-status").textContent = workout.complete
     ? "Dein Training ist abgeschlossen. Beende die Einheit, um sie zu speichern."
     : isResting ? "Pause läuft …"
       : isHolding ? "Halte die Position …"
+        : isEmomWork ? "EMOM-Minute läuft. Schließe den Satz ab, sobald du fertig bist."
+          : isEmomRest ? "Satz erledigt. Erhole dich bis zum nächsten Intervall."
         : isMobility ? workout.exerciseHoldSeconds[workout.exerciseIndex] > 0
           ? "Bereit für die nächste Halte-Wiederholung."
           : "Führe den Satz aus und bestätige ihn danach."
           : "Bereit für deinen nächsten Satz.";
   $("live-set-done").textContent = workout.complete ? "Einheit speichern & beenden"
-    : isMobility ? isHolding ? "Haltezeit läuft …"
+    : isEmomWork ? "Runde abschließen"
+      : isEmomRest ? "Nächster Start läuft …"
+        : isMobility ? isHolding ? "Haltezeit läuft …"
       : workout.exerciseHoldSeconds[workout.exerciseIndex] > 0 ? "Haltezeit starten" : "Satz abschließen"
       : "Satz abschließen";
-  $("live-set-done").disabled = isResting || isHolding;
-  $("live-skip-rest").textContent = isHolding ? "Halten überspringen" : "Pause überspringen";
-  $("live-skip-rest").hidden = !isResting && !isHolding;
+  $("live-set-done").disabled = isResting || isHolding || isEmomRest || (isEmom && !isEmomWork && !workout.complete);
+  $("live-skip-rest").textContent = isHolding ? "Halten überspringen" : isEmomRest ? "Intervall überspringen" : "Pause überspringen";
+  $("live-skip-rest").hidden = !isResting && !isHolding && !isEmomRest;
 }
 
 function finishLiveRest() {
   if (!liveWorkout) return;
+  if (liveWorkout.phase === "emom-rest") {
+    beginEmomInterval();
+    playRestFinishedSound();
+    return;
+  }
   if (liveWorkoutInterval) clearInterval(liveWorkoutInterval);
   liveWorkoutInterval = null;
   liveWorkout.restEndsAt = null;
@@ -1252,6 +1293,8 @@ function saveLivePlanDefaults() {
   plan.reps = liveWorkout.exerciseReps[0];
   plan.exerciseReps = [...liveWorkout.exerciseReps];
   plan.restSeconds = liveWorkout.restSeconds;
+  plan.emomIntervalSeconds = liveWorkout.emomIntervalSeconds;
+  plan.emomScope = liveWorkout.emomScope;
   if (liveWorkout.type === "mobility") {
     plan.exerciseHoldSeconds = [...liveWorkout.exerciseHoldSeconds];
   } else {
@@ -1360,6 +1403,7 @@ function endLiveWorkout() {
 function completeLiveSet() {
   if (!liveWorkout || liveWorkout.restEndsAt !== null || liveWorkout.complete) return;
   liveWorkout.completedSets++;
+  liveWorkout.completedSetsByExercise[liveWorkout.exerciseIndex] = liveWorkout.completedSets;
   startLiveTimer("rest", liveWorkout.restSeconds);
 }
 
@@ -1372,6 +1416,7 @@ function completeMobilityRep() {
   liveWorkout.completedReps++;
   if (liveWorkout.completedReps >= liveWorkout.reps) {
     liveWorkout.completedSets++;
+    liveWorkout.completedSetsByExercise[liveWorkout.exerciseIndex] = liveWorkout.completedSets;
     startLiveTimer("rest", liveWorkout.restSeconds);
     return;
   }
@@ -1381,12 +1426,117 @@ function completeMobilityRep() {
 function completeMobilitySet() {
   if (!liveWorkout || liveWorkout.type !== "mobility" || liveWorkout.complete || liveWorkout.phase !== "ready") return;
   liveWorkout.completedSets++;
+  liveWorkout.completedSetsByExercise[liveWorkout.exerciseIndex] = liveWorkout.completedSets;
   liveWorkout.completedReps = 0;
   startLiveTimer("rest", liveWorkout.restSeconds);
 }
 
+function startEmom() {
+  if (!liveWorkout || liveWorkout.complete || $("live-mode").value !== "emom") return;
+  const intervalSeconds = Math.max(15, Math.min(600, Number($("emom-interval").value) || 60));
+  const scope = $("emom-scope").value === "exercise" ? "exercise" : "workout";
+  liveWorkout.emomActive = true;
+  liveWorkout.emomScope = scope;
+  liveWorkout.emomIntervalSeconds = intervalSeconds;
+  liveWorkout.emomExerciseIndexes = scope === "exercise"
+    ? [Math.max(0, Math.min(liveWorkout.exercises.length - 1, Number($("emom-exercise").value) || 0))]
+    : liveWorkout.exercises.map((_, index) => index);
+  liveWorkout.completedSetsByExercise = liveWorkout.exercises.map((_, index) =>
+    Math.max(Number(liveWorkout.completedSetsByExercise[index]) || 0,
+      index === liveWorkout.exerciseIndex ? liveWorkout.completedSets : 0)
+  );
+  const firstExercise = liveWorkout.emomExerciseIndexes.find(index =>
+    liveWorkout.completedSetsByExercise[index] < liveWorkout.sets
+  );
+  if (firstExercise === undefined) {
+    liveWorkout.complete = true;
+    renderLiveWorkout();
+    return;
+  }
+  prepareEmomExercise(firstExercise);
+  saveLivePlanDefaults();
+  beginEmomInterval();
+}
+
+function nextEmomExerciseIndex() {
+  const indexes = liveWorkout.emomExerciseIndexes;
+  const currentPosition = indexes.indexOf(liveWorkout.exerciseIndex);
+  if (currentPosition < 0) return indexes.find(index =>
+    liveWorkout.completedSetsByExercise[index] < liveWorkout.sets
+  );
+  if (liveWorkout.completedSetsByExercise[liveWorkout.exerciseIndex] < liveWorkout.sets) {
+    return liveWorkout.exerciseIndex;
+  }
+  for (let position = currentPosition + 1; position < indexes.length; position++) {
+    const index = indexes[position];
+    if (liveWorkout.completedSetsByExercise[index] < liveWorkout.sets) return index;
+  }
+  return undefined;
+}
+
+function prepareEmomExercise(index) {
+  liveWorkout.exerciseIndex = index;
+  liveWorkout.completedSets = Number(liveWorkout.completedSetsByExercise[index]) || 0;
+  liveWorkout.completedReps = 0;
+  $("live-reps").value = liveWorkout.exerciseReps[index];
+  $("live-weight").value = liveWorkout.exerciseWeights[index] || "";
+  $("live-hold").value = liveWorkout.exerciseHoldSeconds[index] || 0;
+}
+
+function beginEmomInterval() {
+  if (!liveWorkout || liveWorkout.complete) return;
+  liveWorkout.emomSetCompleted = false;
+  startLiveTimer("emom-work", liveWorkout.emomIntervalSeconds);
+}
+
+function completeEmomSet() {
+  if (!liveWorkout || !liveWorkout.emomActive || liveWorkout.emomSetCompleted || liveWorkout.complete) return;
+  liveWorkout.emomSetCompleted = true;
+  liveWorkout.completedSetsByExercise[liveWorkout.exerciseIndex] =
+    (Number(liveWorkout.completedSetsByExercise[liveWorkout.exerciseIndex]) || 0) + 1;
+  liveWorkout.completedSets = liveWorkout.completedSetsByExercise[liveWorkout.exerciseIndex];
+  const nextIndex = nextEmomExerciseIndex();
+  if (nextIndex === undefined) {
+    liveWorkout.complete = true;
+    liveWorkout.phase = "ready";
+    liveWorkout.restEndsAt = null;
+    if (liveWorkoutInterval) clearInterval(liveWorkoutInterval);
+    liveWorkoutInterval = null;
+    renderLiveWorkout();
+    playTone(784);
+    return;
+  }
+  prepareEmomExercise(nextIndex);
+  if (Date.now() >= liveWorkout.restEndsAt) {
+    beginEmomInterval();
+    playRestFinishedSound();
+  } else {
+    liveWorkout.phase = "emom-rest";
+    renderLiveWorkout();
+  }
+}
+
+function expireEmomInterval() {
+  if (!liveWorkout || !liveWorkout.emomActive || liveWorkout.complete) return;
+  const nextIndex = nextEmomExerciseIndex();
+  if (nextIndex === undefined) {
+    liveWorkout.complete = true;
+    liveWorkout.phase = "ready";
+    liveWorkout.restEndsAt = null;
+    if (liveWorkoutInterval) clearInterval(liveWorkoutInterval);
+    liveWorkoutInterval = null;
+    renderLiveWorkout();
+    return;
+  }
+  prepareEmomExercise(nextIndex);
+  beginEmomInterval();
+  playRestFinishedSound();
+}
+
 function startLiveTimer(phase, seconds) {
   if (!liveWorkout) return;
+  if (liveWorkoutInterval) clearInterval(liveWorkoutInterval);
+  liveWorkoutInterval = null;
   liveWorkout.phase = phase;
   liveWorkout.restEndsAt = Date.now() + seconds * 1000;
   if (phase === "rest") releaseScreenWakeLock();
@@ -1395,15 +1545,21 @@ function startLiveTimer(phase, seconds) {
     if (!liveWorkout) return;
     if (Date.now() >= liveWorkout.restEndsAt) {
       if (liveWorkout.phase === "rest") finishLiveRest();
-      else completeMobilityRep();
+      else if (liveWorkout.phase === "hold") completeMobilityRep();
+      else if (liveWorkout.phase === "emom-work") expireEmomInterval();
+      else if (liveWorkout.phase === "emom-rest") finishLiveRest();
     }
     else renderLiveWorkout();
   }, 250);
 }
 
 $("live-end").addEventListener("click", endLiveWorkout);
+$("live-mode").addEventListener("change", renderLiveWorkout);
+$("emom-scope").addEventListener("change", renderLiveWorkout);
+$("emom-start").addEventListener("click", startEmom);
 $("live-set-done").addEventListener("click", () => {
   if (liveWorkout && liveWorkout.complete) endLiveWorkout();
+  else if (liveWorkout?.emomActive && liveWorkout.phase === "emom-work") completeEmomSet();
   else if (liveWorkout?.type === "mobility") {
     if (liveWorkout.phase === "hold") return;
     const holdSeconds = liveWorkout.exerciseHoldSeconds[liveWorkout.exerciseIndex] || 0;
@@ -1413,6 +1569,7 @@ $("live-set-done").addEventListener("click", () => {
 });
 $("live-skip-rest").addEventListener("click", () => {
   if (liveWorkout?.phase === "hold") completeMobilityRep();
+  else if (liveWorkout?.phase === "emom-rest") finishLiveRest();
   else finishLiveRest();
 });
 $("live-weight").addEventListener("input", () => {

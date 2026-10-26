@@ -373,6 +373,30 @@
       <div id="live-timer-display" class="live-timer-display" aria-live="off">Bereit</div>
       <p id="live-status" class="live-status" aria-live="polite">Bereit für deinen ersten Satz.</p>
       <div class="live-workout-settings">
+        <label class="field">Trainingsmodus
+          <select id="live-mode">
+            <option value="standard">Klassisch</option>
+            <option value="emom">EMOM</option>
+          </select>
+        </label>
+      </div>
+      <div id="emom-settings" class="live-workout-settings emom-settings" hidden>
+        <label class="field">EMOM-Umfang
+          <select id="emom-scope">
+            <option value="workout">Ganzes Training</option>
+            <option value="exercise">Eine Übung</option>
+          </select>
+        </label>
+        <label id="emom-exercise-field" class="field" hidden>Übung
+          <select id="emom-exercise"></select>
+        </label>
+        <label class="field">Intervall (Sek.)
+          <input id="emom-interval" type="number" min="15" max="600" step="5" value="60">
+        </label>
+        <button id="emom-start" class="button button-quiet" type="button">EMOM starten</button>
+        <p class="live-notification-note">Jede Runde beginnt im gewählten Intervall. Wenn du den Satz früher abschließt, ist die restliche Zeit Pause. Nicht bestätigte Runden zählen nicht als abgeschlossen.</p>
+      </div>
+      <div class="live-workout-settings">
         <label class="field strength-setting">Gewicht (kg)<input id="live-weight" type="number" min="0" max="1000" step="0.5" placeholder="z. B. 60"></label>
         <label class="field">Sätze<input id="live-sets" type="number" min="1" max="100" value="3"></label>
         <label class="field">Wiederholungen (aktuelle Übung)<input id="live-reps" type="number" min="1" max="1000" value="10"></label>
