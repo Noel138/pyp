@@ -9,6 +9,12 @@ const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+const isoDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const weekStartFor = (value) => {
+  const date = new Date(`${value}T12:00:00`);
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return isoDate(date);
+};
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -89,6 +95,10 @@ function normalize(input) {
   }
   data.xp = Math.max(0, Number(data.xp) || 0);
   data.challenges = data.challenges.length ? data.challenges : defaultChallenges;
+  data.habits = data.habits.map(item => ({
+    ...item,
+    weeklyGoal: Math.min(7, Math.max(1, Math.floor(Number(item.weeklyGoal) || 7)))
+  }));
   return data;
 }
 
@@ -102,6 +112,7 @@ let liveWorkoutInterval = null;
 let screenWakeLock = null;
 let calendarCursor = new Date();
 let selectedCalendarDate = today();
+let habitWeekStart = weekStartFor(today());
 
 function saveState(syncCloud = true) {
   try {
@@ -125,13 +136,16 @@ function addXP(amount) {
   state.xp = Math.max(0, state.xp + amount);
 }
 
-function todayDone(id, category) {
+function dateDone(date, id, category) {
   const key = `${category}:${id}`;
-  return Array.isArray(state.challengeDone[today()]) && state.challengeDone[today()].includes(key);
+  return Array.isArray(state.challengeDone[date]) && state.challengeDone[date].includes(key);
 }
 
-function setTodayDone(id, category, checked) {
-  const date = today();
+function todayDone(id, category) {
+  return dateDone(today(), id, category);
+}
+
+function setDateDone(date, id, category, checked) {
   if (!Array.isArray(state.challengeDone[date])) state.challengeDone[date] = [];
   const key = `${category}:${id}`;
   const list = state.challengeDone[date];
@@ -141,8 +155,12 @@ function setTodayDone(id, category, checked) {
 }
 
 function toggleDaily(item, category, checked) {
-  if (todayDone(item.id, category) === checked) return;
-  setTodayDone(item.id, category, checked);
+  toggleDailyForDate(item, category, today(), checked);
+}
+
+function toggleDailyForDate(item, category, date, checked) {
+  if (dateDone(date, item.id, category) === checked) return;
+  setDateDone(date, item.id, category, checked);
   addXP(checked ? Number(item.xp || 0) : -Number(item.xp || 0));
   saveState();
   renderAll();
@@ -230,6 +248,57 @@ function renderDailyList(containerId, items, category) {
       <span class="xp-tag">${Number(item.xp) || 0} XP</span>
       <button class="icon-button delete-daily" data-id="${esc(item.id)}" data-category="${category}" aria-label="Löschen">×</button>
     </div>`).join("");
+}
+
+function renderHabitWeek() {
+  const weekDates = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(`${habitWeekStart}T12:00:00`);
+    date.setDate(date.getDate() + index);
+    return isoDate(date);
+  });
+  const weekEnd = weekDates[6];
+  const labelOptions = { day: "numeric", month: "short" };
+  const startLabel = new Date(`${habitWeekStart}T12:00:00`).toLocaleDateString("de-DE", labelOptions);
+  const endLabel = new Date(`${weekEnd}T12:00:00`).toLocaleDateString("de-DE", { ...labelOptions, year: "numeric" });
+  const currentWeekStart = weekStartFor(today());
+
+  $("habit-week-label").textContent = `${startLabel} – ${endLabel}`;
+  $("habit-week-next").disabled = habitWeekStart >= currentWeekStart;
+
+  if (!state.habits.length) {
+    $("habit-week-table").innerHTML = emptyMessage("Erstelle deine erste Gewohnheit, damit sie hier erscheint.");
+    return;
+  }
+
+  const headings = weekDates.map(date => {
+    const day = new Date(`${date}T12:00:00`);
+    const weekday = day.toLocaleDateString("de-DE", { weekday: "short" }).replace(".", "");
+    return `<th scope="col"><span>${weekday}</span><small>${day.getDate()}</small></th>`;
+  }).join("");
+  const rows = state.habits.map(item => {
+    const completed = weekDates.filter(date => dateDone(date, item.id, "habit")).length;
+    const goalMet = completed >= item.weeklyGoal;
+    const cells = weekDates.map(date => {
+      const checked = dateDone(date, item.id, "habit");
+      const future = date > today();
+      return `<td><input class="habit-day-check" type="checkbox" data-id="${esc(item.id)}" data-date="${date}"
+        ${checked ? "checked" : ""} ${future ? "disabled" : ""}
+        aria-label="${esc(item.name)}: ${dateLabel(date)}${future ? ", noch nicht verfügbar" : ""}"></td>`;
+    }).join("");
+    return `<tr>
+      <th scope="row"><strong>${esc(item.name)}</strong><small>${completed}/${item.weeklyGoal} · ${goalMet ? "Ziel erreicht" : "noch " + (item.weeklyGoal - completed)}</small></th>
+      ${cells}
+      <td><label class="sr-only" for="habit-goal-${esc(item.id)}">Wochenziel für ${esc(item.name)} (1 bis 7 Tage)</label>
+        <input class="habit-goal-input" id="habit-goal-${esc(item.id)}" type="number" min="1" max="7" step="1" value="${item.weeklyGoal}"
+          data-id="${esc(item.id)}" aria-label="Wochenziel für ${esc(item.name)} in Tagen"></td>
+      <td><button class="icon-button delete-daily" data-id="${esc(item.id)}" data-category="habit" aria-label="${esc(item.name)} löschen">×</button></td>
+    </tr>`;
+  }).join("");
+
+  $("habit-week-table").innerHTML = `<div class="habit-table-scroll"><table class="habit-table">
+    <thead><tr><th scope="col">Gewohnheit</th>${headings}<th scope="col">Ziel</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
 }
 
 function renderWorkouts() {
@@ -570,7 +639,7 @@ function renderTrainingTrends() {
 function renderAll() {
   renderHeader();
   renderChallenges();
-  renderDailyList("habit-list", state.habits, "habit");
+  renderHabitWeek();
   renderDailyList("quest-list", state.quests, "quest");
   renderWorkouts();
   renderRunning();
@@ -662,10 +731,15 @@ $("schedule-form").addEventListener("submit", event => {
 $("habit-form").addEventListener("submit", event => {
   event.preventDefault();
   const name = $("habit-name").value.trim();
-  if (!name) return;
-  state.habits.push({ id: uid(), name, xp: Number($("habit-xp").value) || 10 });
+  const weeklyGoal = Number($("habit-goal").value);
+  if (!name || !Number.isInteger(weeklyGoal) || weeklyGoal < 1 || weeklyGoal > 7) {
+    alert("Bitte gib ein Wochenziel zwischen 1 und 7 Tagen ein.");
+    return;
+  }
+  state.habits.push({ id: uid(), name, xp: Number($("habit-xp").value) || 10, weeklyGoal });
   $("habit-form").reset();
   $("habit-xp").value = "10";
+  $("habit-goal").value = "4";
   saveState(); renderAll();
 });
 
@@ -681,6 +755,25 @@ $("quest-form").addEventListener("submit", event => {
 
 document.addEventListener("change", event => {
   const target = event.target;
+
+  if (target.matches(".habit-day-check")) {
+    const item = state.habits.find(habit => habit.id === target.dataset.id);
+    const date = target.dataset.date;
+    if (item && date <= today()) toggleDailyForDate(item, "habit", date, target.checked);
+  }
+
+  if (target.matches(".habit-goal-input")) {
+    const item = state.habits.find(habit => habit.id === target.dataset.id);
+    const weeklyGoal = Number(target.value);
+    if (!item) return;
+    if (!Number.isInteger(weeklyGoal) || weeklyGoal < 1 || weeklyGoal > 7) {
+      alert("Das Wochenziel muss zwischen 1 und 7 Tagen liegen.");
+      renderAll();
+      return;
+    }
+    item.weeklyGoal = weeklyGoal;
+    saveState(); renderAll();
+  }
 
   if (target.matches(".daily-check")) {
     const category = target.dataset.category;
@@ -698,6 +791,24 @@ document.addEventListener("change", event => {
       saveState(); renderAll();
     }
   }
+});
+
+$("habit-week-prev").addEventListener("click", () => {
+  const date = new Date(`${habitWeekStart}T12:00:00`);
+  date.setDate(date.getDate() - 7);
+  habitWeekStart = isoDate(date);
+  renderHabitWeek();
+});
+$("habit-week-next").addEventListener("click", () => {
+  if (habitWeekStart >= weekStartFor(today())) return;
+  const date = new Date(`${habitWeekStart}T12:00:00`);
+  date.setDate(date.getDate() + 7);
+  habitWeekStart = isoDate(date);
+  renderHabitWeek();
+});
+$("habit-week-current").addEventListener("click", () => {
+  habitWeekStart = weekStartFor(today());
+  renderHabitWeek();
 });
 
 document.addEventListener("click", event => {

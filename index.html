@@ -127,13 +127,25 @@
     <section class="page" id="page-habits">
       <div class="page-intro"><p class="eyebrow">KONSISTENZ SCHAFFT FORTSCHRITT</p><h2>Habits & Quests</h2><p>Mach kleine Schritte. Wiederhole sie. Sieh, wie du wächst.</p></div>
       <article class="panel">
-        <div class="section-heading"><div><h3>Deine täglichen Gewohnheiten</h3><p class="muted">Jeden Tag neu abhaken.</p></div></div>
+        <div class="section-heading"><div><h3>Neue Gewohnheit</h3><p class="muted">Lege fest, wie oft du sie pro Woche schaffen möchtest.</p></div></div>
         <form id="habit-form" class="form-row">
           <label class="field grow">Neue Gewohnheit<input id="habit-name" required maxlength="100" placeholder="z. B. 20 Minuten lesen"></label>
           <label class="field">XP<select id="habit-xp"><option value="5">5 XP</option><option value="10" selected>10 XP</option><option value="20">20 XP</option><option value="30">30 XP</option></select></label>
+          <label class="field">Wochenziel<input id="habit-goal" type="number" min="1" max="7" step="1" value="4" required aria-label="Wochenziel in Tagen"></label>
           <button class="button" type="submit">+ Habit erstellen</button>
         </form>
-        <div id="habit-list" class="item-list"></div>
+      </article>
+      <article class="panel">
+        <div class="section-heading habit-week-heading">
+          <div><h3>Deine Woche</h3><p class="muted">Klicke einen Tag an, um dein Habit abzuhaken.</p></div>
+          <div class="habit-week-controls" aria-label="Woche auswählen">
+            <button class="icon-button" id="habit-week-prev" type="button" aria-label="Vorherige Woche">←</button>
+            <strong id="habit-week-label" aria-live="polite"></strong>
+            <button class="icon-button" id="habit-week-next" type="button" aria-label="Nächste Woche">→</button>
+            <button class="icon-button" id="habit-week-current" type="button">Diese Woche</button>
+          </div>
+        </div>
+        <div id="habit-week-table" class="habit-table-wrap"></div>
       </article>
       <article class="panel">
         <div class="section-heading"><div><h3>Challenges & Quests</h3><p class="muted">Erledige Aufgaben und sammle XP.</p></div></div>
